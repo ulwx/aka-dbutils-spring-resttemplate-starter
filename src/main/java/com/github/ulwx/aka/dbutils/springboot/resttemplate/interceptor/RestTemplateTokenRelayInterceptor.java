@@ -1,5 +1,7 @@
 package com.github.ulwx.aka.dbutils.springboot.resttemplate.interceptor;
 
+import jakarta.servlet.http.Cookie;
+import jakarta.servlet.http.HttpServletRequest;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.http.HttpHeaders;
@@ -14,8 +16,6 @@ import org.springframework.web.context.request.RequestContextHolder;
 import org.springframework.web.context.request.ServletRequestAttributes;
 import org.springframework.web.util.UriComponentsBuilder;
 
-import javax.servlet.http.Cookie;
-import javax.servlet.http.HttpServletRequest;
 import java.io.IOException;
 import java.net.URI;
 import java.util.Map;
@@ -140,7 +140,8 @@ public class RestTemplateTokenRelayInterceptor implements ClientHttpRequestInter
             if(paramName==null || paramName.trim().isEmpty()){
                 return super.getURI();
             }
-            URI uri = UriComponentsBuilder.fromHttpRequest(this.getRequest()).queryParam(paramName, paraValue).build().toUri();
+            URI uri=UriComponentsBuilder.fromUri(this.getRequest().getURI()).queryParam(paramName, paraValue).build().toUri();
+            //URI uri = UriComponentsBuilder.fromHttpRequest(this.getRequest()).queryParam(paramName, paraValue).build().toUri();
             return uri;
         }
     }

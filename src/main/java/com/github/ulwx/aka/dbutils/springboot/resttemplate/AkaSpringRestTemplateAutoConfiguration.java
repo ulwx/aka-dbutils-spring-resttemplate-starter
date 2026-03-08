@@ -3,17 +3,20 @@ package com.github.ulwx.aka.dbutils.springboot.resttemplate;
 import com.github.ulwx.aka.dbutils.springboot.resttemplate.interceptor.AkaRestTemplateRequestInterceptor;
 import com.github.ulwx.aka.dbutils.springboot.resttemplate.interceptor.LoggingRequestInterceptor;
 import com.github.ulwx.aka.dbutils.springboot.resttemplate.interceptor.RestTemplateTokenRelayInterceptor;
-import org.apache.http.config.Registry;
-import org.apache.http.config.RegistryBuilder;
-import org.apache.http.conn.HttpClientConnectionManager;
-import org.apache.http.conn.socket.ConnectionSocketFactory;
-import org.apache.http.conn.socket.PlainConnectionSocketFactory;
-import org.apache.http.conn.ssl.NoopHostnameVerifier;
-import org.apache.http.conn.ssl.SSLConnectionSocketFactory;
-import org.apache.http.impl.client.CloseableHttpClient;
-import org.apache.http.impl.client.HttpClients;
-import org.apache.http.impl.client.LaxRedirectStrategy;
-import org.apache.http.impl.conn.PoolingHttpClientConnectionManager;
+
+import org.apache.hc.client5.http.impl.LaxRedirectStrategy;
+import org.apache.hc.client5.http.impl.classic.CloseableHttpClient;
+import org.apache.hc.client5.http.impl.classic.HttpClients;
+import org.apache.hc.client5.http.impl.io.PoolingHttpClientConnectionManager;
+import org.apache.hc.client5.http.io.HttpClientConnectionManager;
+import org.apache.hc.client5.http.socket.ConnectionSocketFactory;
+import org.apache.hc.client5.http.socket.PlainConnectionSocketFactory;
+import org.apache.hc.client5.http.ssl.NoopHostnameVerifier;
+import org.apache.hc.client5.http.ssl.SSLConnectionSocketFactory;
+import org.apache.hc.core5.http.config.Registry;
+import org.apache.hc.core5.http.config.RegistryBuilder;
+import org.apache.hc.core5.io.CloseMode;
+import org.apache.hc.core5.util.TimeValue;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -36,6 +39,8 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.TimeUnit;
+
+import static org.apache.http.conn.ssl.SSLConnectionSocketFactory.TLS;
 
 @EnableConfigurationProperties(AkaRestTeplateProperties.class)
 @PropertySource(value = {"classpath*:aka-application-rest.yml"},
@@ -75,7 +80,6 @@ public class AkaSpringRestTemplateAutoConfiguration {
         HttpComponentsClientHttpRequestFactory httpsFactory =
                 new HttpComponentsClientHttpRequestFactory(httpClient);
         httpsFactory.setReadTimeout(akaCloudConfigProperties.getRestTemplate().getSocketTimeoutSeconds()*1000);
-        httpsFactory.setConnectTimeout(akaCloudConfigProperties.getRestTemplate().getConnectionTimeoutSeconds()*1000);
         httpsFactory.setConnectionRequestTimeout(akaCloudConfigProperties.getRestTemplate().getConnectionTimeoutSeconds()*1000);
         httpsFactory.setHttpContextFactory(new HttpContextFactory());
         RestTemplate restTemplate = new RestTemplate(httpsFactory);
@@ -91,8 +95,6 @@ public class AkaSpringRestTemplateAutoConfiguration {
         return restTemplate;
     }
 
-
-    private volatile static IdleConnectionMonitorThread connEvictor = null;
     private static CloseableHttpClient getClient(int maxTotalConnections) {
 
         try {
@@ -104,11 +106,11 @@ public class AkaSpringRestTemplateAutoConfiguration {
                 @Override public void checkClientTrusted(X509Certificate[] xcs, String str) {}
                 @Override public void checkServerTrusted(X509Certificate[] xcs, String str) {}
             };
-            SSLContext ctx = SSLContext.getInstance(SSLConnectionSocketFactory.TLS);
+            SSLContext ctx = SSLContext.getInstance("TLS");
             ctx.init(null, new TrustManager[] { trustManager }, null);
             SSLConnectionSocketFactory socketFactory = new SSLConnectionSocketFactory(ctx, NoopHostnameVerifier.INSTANCE);
 
-            Registry<ConnectionSocketFactory> registry =RegistryBuilder.<ConnectionSocketFactory>create()
+            Registry<ConnectionSocketFactory> registry = RegistryBuilder.<ConnectionSocketFactory>create()
                     .register("http", PlainConnectionSocketFactory.INSTANCE).
                     register("https", socketFactory).build();
 
@@ -117,15 +119,11 @@ public class AkaSpringRestTemplateAutoConfiguration {
 
             connManager.setMaxTotal(maxTotalConnections);
             connManager.setDefaultMaxPerRoute(maxTotalConnections / 2);
-            connManager.setValidateAfterInactivity(5000);
+            connManager.setValidateAfterInactivity(TimeValue.of(5000, TimeUnit.MILLISECONDS));
             LaxRedirectStrategy redirectStrategy = new LaxRedirectStrategy();
 
             CloseableHttpClient httpClient = HttpClients.custom().setConnectionManager(connManager).
                     setRedirectStrategy(redirectStrategy).build();
-
-            connEvictor = new IdleConnectionMonitorThread(connManager);
-            connEvictor.setDaemon(true);
-            connEvictor.start();
             return httpClient;
         } catch (Exception e) {
             log.error("", e);
@@ -135,41 +133,4 @@ public class AkaSpringRestTemplateAutoConfiguration {
 
     }
 
-    public static class IdleConnectionMonitorThread extends Thread {
-
-        private final HttpClientConnectionManager connMgr;
-        private volatile boolean shutdown=false;
-
-        public IdleConnectionMonitorThread(HttpClientConnectionManager connMgr) {
-            super();
-            this.connMgr = connMgr;
-        }
-
-        @Override
-        public void run() {
-            try {
-                while (!shutdown) {
-                    synchronized (this) {
-                        wait(5000);
-                        // Close expired connections
-                        connMgr.closeExpiredConnections();
-                        // Optionally, close connections
-                        // that have been idle longer than 30 sec
-                        connMgr.closeIdleConnections(30, TimeUnit.SECONDS);
-                    }
-                }
-            } catch (InterruptedException ex) {
-                ex.printStackTrace();
-            }
-        }
-
-        public void shutdown() {
-            shutdown = true;
-            synchronized (this) {
-
-                notifyAll();
-            }
-        }
-
-    }
 }
